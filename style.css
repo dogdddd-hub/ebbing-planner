@@ -240,7 +240,11 @@ button.wide { width: 100%; margin-top: 10px; }
 .task.done .tt { color: var(--sub); text-decoration: line-through; }
 .task .meta { color: var(--sub); font-size: 12px; }
 .task .meta.carry { color: var(--hard); }
-.task .side { display: flex; align-items: flex-start; gap: 4px; flex: none; }
+/* 제목은 한 줄을 다 쓰고, 복습 표시·과목·밀린 날은 그 아래 */
+.task .tmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+.task .tmeta .tag { align-self: center; }
+.task .tmeta .meta { font-size: 12px; }
+.task > .more { flex: none; align-self: flex-start; }
 .cal-day-tasks .task { cursor: pointer; }
 .cal-grid .d { position: relative; }
 .cal-grid .tdot { position: absolute; top: 6px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--hard); }
@@ -255,3 +259,5 @@ button.wide { width: 100%; margin-top: 10px; }
 .task .rv.on { border: 1px solid #34508f; color: #9db6ff; }
 .tk-review { margin: 2px 0 10px; }
 .tk-review .hint { font-size: 12px; }
+/* 과목 화면: 이미 과목별로 묶여 있으니 카드의 과목 표시는 숨김 */
+#subject-list .card .tag { display: none; }

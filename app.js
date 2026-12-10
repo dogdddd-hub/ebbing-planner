@@ -64,7 +64,8 @@ function setSubjects(list) {
 function ensureSubjects() {
   const have = new Set(subjects().map((x) => x.name));
   const add = [];
-  for (const it of [...db.items, ...db.tasks]) {
+  // 끝낸 할 일은 빼요: 남은 게 끝낸 할 일뿐인 과목을 지우면 다시 생기지 않게
+  for (const it of [...db.items, ...db.tasks.filter((x) => !x.doneOn)]) {
     if (it.status === 'active' && it.subject && !have.has(it.subject)) { have.add(it.subject); add.push(it.subject); }
   }
   if (!add.length) return false;
@@ -141,14 +142,15 @@ const taskItems = (x) => (x.itemIds || []).map((id) => db.items.find((i) => i.id
 // 오늘 목록: 오늘까지 할 일 중 못 끝낸 것 + 오늘 끝낸 것
 const todayTasks = (t) => db.tasks
   .filter((x) => x.status === 'active' && ((!x.doneOn && x.on <= t) || x.doneOn === t))
-  .sort((a, b) => a.on.localeCompare(b.on) || (a.createdAt || 0) - (b.createdAt || 0));
+  .sort((a, b) => !!a.doneOn - !!b.doneOn || a.on.localeCompare(b.on) || (a.createdAt || 0) - (b.createdAt || 0));
 
 function completeTask(id) {
   const x = findTask(id);
   if (!x || x.doneOn) return;
   const t = today();
+  const kept = taskItems(x).map((it) => it.id); // 체크를 풀 때 남겨 둔(이미 복습한) 항목
   const ids = wantsReview(x) ? makeTaskItems(x, t) : [];
-  x.doneOn = t; x.itemIds = ids;
+  x.doneOn = t; x.itemIds = [...kept, ...ids];
   touch('task', x);
   save();
   if (ids.length) toast(`끝! 복습 ${ids.length}개 시작`, () => dropTaskReview(x), '복습 빼기'); // 잘못 켜 뒀을 때 바로 뺄 수 있게
@@ -156,7 +158,8 @@ function completeTask(id) {
 }
 // 할 일 범위를 나눠 복습 항목 만들기 (공부한 날 = on)
 function makeTaskItems(x, on) {
-  return expandRange(x.title).map((title) => {
+  const have = new Set(taskItems(x).map((it) => it.title));
+  return expandRange(x.title).filter((title) => !have.has(title)).map((title) => {
     const it = { id: uid(), title, subject: x.subject, note: '', studiedOn: on, status: 'active', createdAt: Date.now(), taskId: x.id };
     touch('item', it);
     db.items.push(it);
@@ -166,9 +169,7 @@ function makeTaskItems(x, on) {
 const reviewedIds = () => new Set(db.logs.filter((l) => l.kind === 'review' && !l.deleted).map((l) => l.itemId));
 // 복습 빼기: 아직 복습 안 한 항목만 지움 (복습한 건 기록이 있으니 남김). 지운 항목을 돌려줌
 function dropTaskReview(x) {
-  const done = reviewedIds();
-  const dropped = taskItems(x).filter((it) => !done.has(it.id));
-  for (const it of dropped) { it.status = 'deleted'; touch('item', it); }
+  const dropped = dropUnreviewed(x);
   x.itemIds = taskItems(x).map((it) => it.id);
   x.review = false;
   touch('task', x);
@@ -188,7 +189,7 @@ function toggleDoneTaskReview(x) {
   const dropped = dropTaskReview(x);
   const kept = taskItems(x).length;
   toast(kept ? `복습 뺐어요 · 이미 복습한 ${kept}개는 남겨 둠` : '복습 뺐어요', dropped.length ? () => {
-    for (const it of dropped) { it.status = 'active'; touch('item', it); }
+    restoreItems(dropped);
     x.itemIds = [...x.itemIds, ...dropped.map((it) => it.id)];
     x.review = true;
     touch('task', x);
@@ -199,13 +200,27 @@ function toggleDoneTaskReview(x) {
 function uncheckTask(id) {
   const x = findTask(id);
   if (!x || !x.doneOn) return;
-  const reviewed = reviewedIds();
-  for (const it of taskItems(x)) if (!reviewed.has(it.id)) { it.status = 'deleted'; touch('item', it); }
-  x.doneOn = null; x.itemIds = [];
+  const prev = { doneOn: x.doneOn, itemIds: x.itemIds };
+  const dropped = dropUnreviewed(x);
+  x.doneOn = null;
+  x.itemIds = taskItems(x).map((it) => it.id);
   touch('task', x);
   save();
-  toast('체크를 풀었어요');
+  toast('체크를 풀었어요', () => {
+    restoreItems(dropped);
+    Object.assign(x, prev);
+    touch('task', x);
+    save();
+  });
 }
+// 할 일로 만든 항목 중 아직 복습 안 한 것만 지움 (복습한 건 기록이 있으니 남김)
+function dropUnreviewed(x) {
+  const reviewed = reviewedIds();
+  const dropped = taskItems(x).filter((it) => !reviewed.has(it.id));
+  for (const it of dropped) { it.status = 'deleted'; touch('item', it); }
+  return dropped;
+}
+function restoreItems(list) { for (const it of list) { it.status = 'active'; touch('item', it); } }
 const flipReview = (x) => (x.doneOn ? toggleDoneTaskReview(x) : setTaskReview(x, !wantsReview(x)));
 function setTaskReview(x, on) {
   if (x.doneOn || wantsReview(x) === on) return;
@@ -216,10 +231,16 @@ function setTaskReview(x, on) {
 function removeTask(id) {
   const x = findTask(id);
   if (!x) return;
+  const dropped = dropUnreviewed(x);
   x.status = 'deleted';
   touch('task', x);
   save();
-  toast('삭제됨', () => { x.status = 'active'; touch('task', x); save(); });
+  toast(dropped.length ? `삭제됨 · 잡혀 있던 복습 ${dropped.length}개도 뺐어요` : '삭제됨', () => {
+    restoreItems(dropped);
+    x.status = 'active';
+    touch('task', x);
+    save();
+  });
 }
 
 const LABEL = { 1: '잊음', 2: '애매', 3: '기억남' };
@@ -378,8 +399,9 @@ function taskHTML(x, t) {
   const sub = !done && late ? `${late === 1 ? '어제' : fmt(x.on)} 못 한 것` : '';
   return `<li class="task${done ? ' done' : ''}" data-task="${x.id}">
     <button type="button" class="tbox" data-check="1" aria-label="${done ? '체크 풀기' : '끝냄'}">${done ? '✓' : ''}</button>
-    <div class="tb"><div class="tt">${esc(x.title)}</div>${sub ? `<div class="meta${late ? ' carry' : ''}">${sub}</div>` : ''}</div>
-    <div class="side">${rvHTML(x, n)}${tagHTML(x.subject)}<button type="button" class="more" data-tedit="1" aria-label="고치기">⋯</button></div></li>`;
+    <div class="tb"><div class="tt">${esc(x.title)}</div>
+      <div class="tmeta">${rvHTML(x, n)}${tagHTML(x.subject)}${sub ? `<span class="meta carry">${sub}</span>` : ''}</div></div>
+    <button type="button" class="more" data-tedit="1" aria-label="고치기">⋯</button></li>`;
 }
 // 끝내기 전 할 일: 복습 켬/끔 (눌러서 바꿈)
 // 끝낸 할 일: 복습이 잡혔는지 (눌러서 잡기/빼기)
@@ -464,6 +486,7 @@ function renderWeek(states, t, s) {
   box.classList.toggle('hidden', !any && !dday);
   if (!any && !dday) { box.innerHTML = ''; return; }
   const max = Math.max(1, ...counts);
+  if (!any) { box.innerHTML = `<div class="week-head"><span class="hint">앞으로 7일 동안 잡힌 복습 없음</span>${dday}</div>`; return; }
   box.innerHTML = `<div class="week-head"><span class="hint">앞으로 7일</span>${dday}</div><div class="week">` +
     counts.map((n, i) => {
       const d = addDays(t, i + 1);
@@ -719,7 +742,16 @@ $('#today-list').onclick = (e) => {
 };
 $('#cal-day-list').onclick = (e) => {
   const task = e.target.closest('[data-task]')?.dataset.task;
-  if (task && e.target.closest('[data-rv]')) { const x = findTask(task); if (x) { flipReview(x); render(); } return; }
+  if (task && e.target.closest('[data-rv], [data-check]')) {
+    const x = findTask(task);
+    if (x) {
+      if (e.target.closest('[data-rv]')) flipReview(x);
+      else if (x.doneOn) uncheckTask(x.id);
+      else completeTask(x.id);
+      render();
+    }
+    return;
+  }
   if (task) { openTaskEditor(task); return; }
   const item = e.target.closest('[data-item]')?.dataset.item;
   if (item) { openEditor(item); return; }
@@ -784,7 +816,7 @@ function openTaskEditor(id) {
   $('#tk-date').min = x.on < t ? x.on : t;
   const n = taskItems(x).length;
   $('#tk-info').textContent = x.doneOn
-    ? `${fmt(x.doneOn)} 끝냄 · ${n ? `복습 ${n}개 시작함 (복습 항목은 따로 고쳐요)` : '복습 안 함'}`
+    ? `${fmt(x.doneOn)} 끝냄 · ${n ? `복습 ${n}개 시작함 (복습 항목은 따로 고쳐요. 이 할 일을 지우면 아직 안 한 복습도 빠져요)` : '복습 안 함'}`
     : x.on < t ? `${fmt(x.on)}에 하려던 일이에요` : '';
   $('#tk-tomorrow').classList.toggle('hidden', !!x.doneOn);
   $('#tk-review-label').classList.toggle('hidden', !!x.doneOn);
@@ -997,7 +1029,7 @@ $('#import-file').onchange = async (e) => {
   try {
     const data = migrate(JSON.parse(await f.text()));
     if (!data) throw new Error('형식 불일치');
-    if (!confirm(`항목 ${data.items.length}개, 기록 ${data.logs.length}개로 현재 데이터를 덮어씁니다.` +
+    if (!confirm(`항목 ${data.items.length}개, 기록 ${data.logs.length}개, 할 일 ${data.tasks.length}개로 현재 데이터를 덮어씁니다.` +
       (syncUser ? '\n동기화 중이므로 서버의 더 최신 기록은 유지되고, 나머지는 다른 기기에도 반영됩니다.' : ''))) return;
     // 동기화 상태는 새로 시작: 전부 다시 받아 합치고(cursor 없음), 백업 내용은 올릴 대상으로
     data.sync = { cursor: null, dirty: [], lastSyncAt: null };
