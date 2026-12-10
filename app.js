@@ -32,6 +32,9 @@ function touch(kind, rec) {
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const S = () => ({ ...DEFAULT_SETTINGS, ...db.settings });
 const today = () => addDays(localDate(new Date(), S().dayStartHour), db.dayOffset || 0);
+// 자정은 지났지만 하루가 바뀌는 시각 전(밤늦게): 지금 적는 건 아직 '오늘'(달력으로는 어제) 공부
+const lateNight = () => !db.dayOffset && new Date().getHours() < S().dayStartHour;
+const hourText = (h) => (h === 0 ? '자정' : h < 6 ? `새벽 ${h}시` : h < 12 ? `아침 ${h}시` : `낮 ${h}시`);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (ds) => { const [, m, d] = ds.split('-'); return `${+m}/${+d}`; };
@@ -148,7 +151,8 @@ function completeTask(id) {
   x.doneOn = t; x.itemIds = [...kept, ...ids];
   touch('task', x);
   save();
-  toast(ids.length ? `끝! 복습 ${ids.length}개 시작` : '끝!', () => uncheckTask(x.id)); // 잘못 눌렀으면 되돌리기
+  const when = lateNight() ? ` · ${fmt(t)} 공부로` : '';
+  toast((ids.length ? `끝! 복습 ${ids.length}개 시작` : '끝!') + when, () => uncheckTask(x.id)); // 잘못 눌렀으면 되돌리기
 }
 // 할 일 범위를 나눠 복습 항목 만들기 (공부한 날 = on)
 function makeTaskItems(x, on) {
@@ -267,7 +271,7 @@ function render() {
   if (ensureSubjects()) save();
   const states = computeAll(db.items, db.logs, s);
   reportToday(states, t, s);
-  $('#today-label').textContent = `${fmt(t)} (${dow(t)})${db.dayOffset ? ` · 시간이동 ${db.dayOffset > 0 ? '+' : ''}${db.dayOffset}일` : ''}`;
+  $('#today-label').textContent = `${fmt(t)} (${dow(t)})${lateNight() ? ` · ${hourText(s.dayStartHour)}까지 이 날` : ''}${db.dayOffset ? ` · 시간이동 ${db.dayOffset > 0 ? '+' : ''}${db.dayOffset}일` : ''}`;
   if (view === 'today') renderToday(states, t, s);
   if (view === 'calendar') renderCalendar(states, t, s);
   if (view === 'subjects') renderSubjects(states, t);
@@ -686,7 +690,7 @@ $('#quick-form').onsubmit = (e) => {
   const n = addItems(qi.value);
   qi.value = ''; qi.style.height = 'auto';
   const first = addDays(on, S().intervals[0]);
-  toast(`${n}개 추가${on !== today() ? ` (${fmt(on)} 공부)` : ''} · 첫 복습 ${first <= today() ? '오늘' : fmt(first)}`);
+  toast(`${n}개 추가${on !== today() || lateNight() ? ` (${fmt(on)} 공부)` : ''} · 첫 복습 ${first <= today() ? '오늘' : fmt(first)}`);
   render();
 };
 
