@@ -1,6 +1,6 @@
 import {
   DEFAULT_SETTINGS, localDate, addDays, diffDays, computeAll, todayQueue,
-  spreadOverflow, projectDates, parseQuickInput, expandRange, guessReview, RATING, isWeak, weakScore, subjectSummary,
+  spreadOverflow, projectDates, parseQuickInput, expandRange, RATING, isWeak, weakScore, subjectSummary,
 } from './scheduler.js';
 import { emptyDb, migrate, markDirty, markAllDirty } from './merge.js';
 import * as sync from './sync.js';
@@ -48,7 +48,7 @@ function toast(msg, undo, label = '되돌리기') {
   if (undo) el.querySelector('button').onclick = () => { undo(); el.remove(); render(); };
   document.body.appendChild(el);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.remove(), 3500);
+  toastTimer = setTimeout(() => el.remove(), undo ? 5000 : 2500); // 되돌리기가 있으면 누를 시간을 넉넉히
 }
 
 // ---------- 과목 ----------
@@ -123,19 +123,14 @@ function setPlanOn(d) { planOn = d && d > today() ? d : null; planOnSetDay = tod
 function addTasks(text) {
   const parsed = parseQuickInput(text, ui.subject || '기타', { expand: false });
   const on = planDate();
-  let noReview = 0;
   for (const p of parsed) {
-    const review = guessReview(p.title);
-    if (!review) noReview++;
-    const x = { id: uid(), title: p.title, subject: p.subject, on, review, doneOn: null, itemIds: [], status: 'active', createdAt: Date.now() };
+    const x = { id: uid(), title: p.title, subject: p.subject, on, doneOn: null, itemIds: [], status: 'active', createdAt: Date.now() };
     touch('task', x);
     db.tasks.push(x);
   }
   save();
-  return { n: parsed.length, noReview };
+  return parsed.length;
 }
-// 예전에 만든 할 일(review 없음)은 복습함으로 침
-const wantsReview = (x) => x.review !== false;
 const findTask = (id) => db.tasks.find((x) => x.id === id && x.status === 'active');
 // 끝낸 할 일로 만든 항목 중 아직 남아 있는 것
 const taskItems = (x) => (x.itemIds || []).map((id) => db.items.find((i) => i.id === id)).filter((i) => i && i.status === 'active');
@@ -149,12 +144,11 @@ function completeTask(id) {
   if (!x || x.doneOn) return;
   const t = today();
   const kept = taskItems(x).map((it) => it.id); // 체크를 풀 때 남겨 둔(이미 복습한) 항목
-  const ids = wantsReview(x) ? makeTaskItems(x, t) : [];
+  const ids = makeTaskItems(x, t); // 할 일은 복습하려고 적는 것: 끝내면 늘 복습 시작
   x.doneOn = t; x.itemIds = [...kept, ...ids];
   touch('task', x);
   save();
-  if (ids.length) toast(`끝! 복습 ${ids.length}개 시작`, () => dropTaskReview(x), '복습 빼기'); // 잘못 켜 뒀을 때 바로 뺄 수 있게
-  else toast('끝!');
+  toast(ids.length ? `끝! 복습 ${ids.length}개 시작` : '끝!', () => uncheckTask(x.id)); // 잘못 눌렀으면 되돌리기
 }
 // 할 일 범위를 나눠 복습 항목 만들기 (공부한 날 = on)
 function makeTaskItems(x, on) {
@@ -167,35 +161,6 @@ function makeTaskItems(x, on) {
   });
 }
 const reviewedIds = () => new Set(db.logs.filter((l) => l.kind === 'review' && !l.deleted).map((l) => l.itemId));
-// 복습 빼기: 아직 복습 안 한 항목만 지움 (복습한 건 기록이 있으니 남김). 지운 항목을 돌려줌
-function dropTaskReview(x) {
-  const dropped = dropUnreviewed(x);
-  x.itemIds = taskItems(x).map((it) => it.id);
-  x.review = false;
-  touch('task', x);
-  save();
-  return dropped;
-}
-// 끝낸 할 일의 복습 표시를 눌렀을 때: 켜면 끝낸 날 기준으로 복습을 잡고, 끄면 뺌
-function toggleDoneTaskReview(x) {
-  if (!taskItems(x).length) {
-    x.itemIds = makeTaskItems(x, x.doneOn);
-    x.review = true;
-    touch('task', x);
-    save();
-    toast(`복습 ${x.itemIds.length}개 시작`, () => dropTaskReview(x));
-    return;
-  }
-  const dropped = dropTaskReview(x);
-  const kept = taskItems(x).length;
-  toast(kept ? `복습 뺐어요 · 이미 복습한 ${kept}개는 남겨 둠` : '복습 뺐어요', dropped.length ? () => {
-    restoreItems(dropped);
-    x.itemIds = [...x.itemIds, ...dropped.map((it) => it.id)];
-    x.review = true;
-    touch('task', x);
-    save();
-  } : null);
-}
 // 체크 풀기: 만든 항목도 지움 (이미 복습한 항목은 기록이 있으니 남김)
 function uncheckTask(id) {
   const x = findTask(id);
@@ -221,13 +186,6 @@ function dropUnreviewed(x) {
   return dropped;
 }
 function restoreItems(list) { for (const it of list) { it.status = 'active'; touch('item', it); } }
-const flipReview = (x) => (x.doneOn ? toggleDoneTaskReview(x) : setTaskReview(x, !wantsReview(x)));
-function setTaskReview(x, on) {
-  if (x.doneOn || wantsReview(x) === on) return;
-  x.review = on;
-  touch('task', x);
-  save();
-}
 function removeTask(id) {
   const x = findTask(id);
   if (!x) return;
@@ -321,6 +279,11 @@ function reportToday(states, t, s) {
   states ||= computeAll(db.items, db.logs, s);
   const q = todayQueue(db.items, states, t, s);
   const all = [...q.now, ...q.overflow];
+  // 하단 '오늘' 탭 숫자 = 남은 복습 + 남은 할 일
+  const left = all.length + todayTasks(t).filter((x) => !x.doneOn).length;
+  const nb = $('#nav-badge');
+  nb.textContent = left > 99 ? '99+' : left;
+  nb.classList.toggle('hidden', !left);
   if (window.desktop) {
     window.desktop.report({ date: t, due: all.length, notify: s.notify, detail: subjectSummary(all) });
     return;
@@ -349,8 +312,8 @@ const tagHTML = (name) => { const c = colorOf(name); return `<span class="tag" s
 
 function cardHTML(it, st, t, withRate) {
   const late = st.due ? diffDays(t, st.due) : 0;
-  const info = st.mastered ? '완료'
-    : `${st.step + 1}/${S().intervals.length}회차 · ${late > 0 ? `<span class="late">${late}일 밀림</span>` : st.due === t ? '오늘' : `다음 ${fmt(st.due)}`}`;
+  const info = st.mastered ? '복습 다 끝냄'
+    : `${st.step + 1}번째 복습 · ${late > 0 ? `<span class="late">${late}일 밀림</span>` : st.due === t ? '오늘' : `다음 ${fmt(st.due)}`}`;
   return `<li class="card" data-id="${it.id}">
     <div class="top" data-edit="1"><div><div class="t">${esc(it.title)}</div><div class="meta">${info}${st.lapses ? ` · 잊음 ${st.lapses}회` : ''}${st.hards ? ` · 애매 ${st.hards}회` : ''}</div>
     ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}</div>
@@ -400,24 +363,14 @@ function taskHTML(x, t) {
   return `<li class="task${done ? ' done' : ''}" data-task="${x.id}">
     <button type="button" class="tbox" data-check="1" aria-label="${done ? '체크 풀기' : '끝냄'}">${done ? '✓' : ''}</button>
     <div class="tb"><div class="tt">${esc(x.title)}</div>
-      <div class="tmeta">${rvHTML(x, n)}${tagHTML(x.subject)}${sub ? `<span class="meta carry">${sub}</span>` : ''}</div></div>
+      <div class="tmeta">${tagHTML(x.subject)}${sub ? `<span class="meta carry">${sub}</span>` : ''}${done && n ? `<span class="meta">복습 ${n}개 시작</span>` : ''}</div></div>
     <button type="button" class="more" data-tedit="1" aria-label="고치기">⋯</button></li>`;
 }
-// 끝내기 전 할 일: 복습 켬/끔 (눌러서 바꿈)
-// 끝낸 할 일: 복습이 잡혔는지 (눌러서 잡기/빼기)
-function rvHTML(x, n) {
-  const done = !!x.doneOn;
-  const on = done ? n > 0 : wantsReview(x);
-  const label = on ? (done ? `↻ 복습 ${n}개` : '↻ 복습') : '복습 안 함';
-  const tip = done ? (on ? '눌러서 복습 빼기' : '눌러서 복습 잡기') : `끝내면 복습을 ${on ? '잡아요' : '안 잡아요'} · 눌러서 바꾸기`;
-  return `<button type="button" class="rv${on ? ' on' : ''}" data-rv="1" aria-pressed="${on}" title="${tip}">${label}</button>`;
-}
-
 function renderPlan(t) {
   const list = todayTasks(t);
   $('#plan').classList.toggle('hidden', !list.length);
   const done = list.filter((x) => x.doneOn).length;
-  $('#plan-count').textContent = list.length ? (done === list.length ? '다 끝냄 ✓' : `${done} / ${list.length}`) : '';
+  $('#plan-count').innerHTML = list.length ? (done === list.length ? '다 끝냄 ✓' : `<b>${done}</b> / ${list.length} 끝냄`) : '';
   $('#plan-list').innerHTML = list.map((x) => taskHTML(x, t)).join('');
 }
 
@@ -522,18 +475,17 @@ function renderCalendar(states, t, s) {
   if (!calMonth) calMonth = t.slice(0, 7);
   const [y, m] = calMonth.split('-').map(Number);
   $('#cal-title').textContent = `${y}년 ${m}월`;
+  $('#cal-today').classList.toggle('hidden', calMonth === t.slice(0, 7) && calSel === t);
   // 날짜별 예정 항목
   const byDate = new Map();
   for (const it of db.items) {
     if (it.status !== 'active') continue;
     const st = states.get(it.id);
     if (!st) continue;
-    const dates = projectDates(it, st, s);
-    dates.forEach((d, i) => {
-      // 밀린 첫 예정일은 오늘에 표시
-      const dd = i === 0 && diffDays(d, t) < 0 ? t : d;
-      if (!byDate.has(dd)) byDate.set(dd, []);
-      byDate.get(dd).push({ it, st, first: i === 0 });
+    // 밀린 복습은 오늘에, 그다음 회차는 오늘부터 셈
+    projectDates(it, st, s, t).forEach((d, i) => {
+      if (!byDate.has(d)) byDate.set(d, []);
+      byDate.get(d).push({ it, st, first: i === 0 });
     });
   }
   // 지난 날: 그날 끝낸 복습 (지운 항목 것은 빼고)
@@ -655,11 +607,11 @@ function addSubject(name) {
   if (subjects().some((x) => x.name === name)) { toast('이미 있는 과목입니다'); return false; }
   setSubjects([...subjects(), { name, color: nextColor() }]);
   save();
-  return true;
+  return name;
 }
 
-function renameSubject(oldName) {
-  const name = prompt('새 과목 이름', oldName)?.trim().replace(/^#/, '');
+async function renameSubject(oldName) {
+  const name = (await askName('과목 이름 바꾸기', oldName))?.trim().replace(/^#/, '').replace(/\s+/g, ' ');
   if (!name || name === oldName) return;
   if (subjects().some((x) => x.name === name)) return toast('이미 있는 과목입니다');
   for (const it of db.items) if (it.subject === oldName) { it.subject = name; touch('item', it); }
@@ -667,6 +619,8 @@ function renameSubject(oldName) {
   setSubjects(subjects().map((x) => (x.name === oldName ? { ...x, name } : x)));
   if (ui.subject === oldName) { ui.subject = name; saveUi(); }
   save();
+  toast('이름을 바꿨어요');
+  render();
 }
 
 function cycleColor(name) {
@@ -689,6 +643,8 @@ function renderSettings(s) {
   renderPush();
   const setVal = (sel, v) => { const el = $(sel); if (el !== document.activeElement) el.value = v; };
   setVal('#set-intervals', s.intervals.join(', '));
+  const iv = s.intervals;
+  $('#iv-preview').textContent = `공부하고 ${iv[0]}일 뒤 첫 복습${iv.length > 1 ? `, 그다음 ${iv.slice(1).join('·')}일 간격` : ''} · ${iv.length}번 하면 끝`;
   setVal('#set-daystart', s.dayStartHour);
   setVal('#set-limit', s.dailyLimit);
   setVal('#set-exam', s.examDate || '');
@@ -700,11 +656,14 @@ function renderSettings(s) {
 
 // ---------- 이벤트 ----------
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => {
+  const same = view === b.dataset.view;
   view = b.dataset.view;
+  if (view === 'calendar' && !calSel) { calSel = today(); calMonth = calSel.slice(0, 7); } // 들어가면 오늘 목록이 바로 보이게
   document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== 'view-' + view));
-  $('#title').textContent = b.textContent;
+  $('#title').textContent = b.querySelector('span').textContent;
   render();
+  if (!same || window.scrollY) window.scrollTo(0, 0); // 다른 화면은 맨 위부터, 같은 탭을 또 누르면 맨 위로
 }));
 
 const qi = $('#quick-input');
@@ -717,10 +676,9 @@ $('#quick-form').onsubmit = (e) => {
   if (!qi.value.trim()) return;
   if (mode() === 'plan') {
     const on = planDate();
-    const { n, noReview } = addTasks(qi.value);
+    const n = addTasks(qi.value);
     qi.value = ''; qi.style.height = 'auto';
-    const extra = noReview ? ` · ${noReview === n ? '' : noReview + '개는 '}복습 안 함` : '';
-    toast((on === today() ? `오늘 할 일 ${n}개 추가` : `${fmt(on)} (${dow(on)}) 할 일 ${n}개 추가 · 달력에서 보여요`) + extra);
+    toast(on === today() ? `오늘 할 일 ${n}개 추가` : `${fmt(on)} (${dow(on)}) 할 일 ${n}개 추가 · 달력에서 보여요`);
     render();
     return;
   }
@@ -734,19 +692,24 @@ $('#quick-form').onsubmit = (e) => {
 
 // 카드의 제목이나 ⋯을 누르면 고치기
 const editTarget = (e) => e.target.closest('[data-edit]')?.closest('.card')?.dataset.id;
+// 평가: 카드가 살짝 빠진 뒤 다음 카드로 (목록이 갑자기 튀지 않게)
+function rateCard(card, r) {
+  if (!card || card.classList.contains('leaving')) return;
+  card.classList.add('leaving', 'r' + r);
+  setTimeout(() => { review(card.dataset.id, r); render(); }, 180);
+}
 $('#today-list').onclick = (e) => {
   const b = e.target.closest('button[data-r]');
-  if (b) { review(b.closest('.card').dataset.id, Number(b.dataset.r)); render(); return; }
+  if (b) { rateCard(b.closest('.card'), Number(b.dataset.r)); return; }
   const id = editTarget(e);
   if (id) openEditor(id);
 };
 $('#cal-day-list').onclick = (e) => {
   const task = e.target.closest('[data-task]')?.dataset.task;
-  if (task && e.target.closest('[data-rv], [data-check]')) {
+  if (task && e.target.closest('[data-check]')) {
     const x = findTask(task);
     if (x) {
-      if (e.target.closest('[data-rv]')) flipReview(x);
-      else if (x.doneOn) uncheckTask(x.id);
+      if (x.doneOn) uncheckTask(x.id);
       else completeTask(x.id);
       render();
     }
@@ -793,7 +756,6 @@ $('#plan-list').onclick = (e) => {
   if (e.target.closest('[data-tedit]')) { openTaskEditor(row.dataset.task); return; }
   const x = findTask(row.dataset.task);
   if (!x) return;
-  if (e.target.closest('[data-rv]')) { flipReview(x); render(); return; }
   if (x.doneOn) uncheckTask(x.id); else completeTask(x.id);
   render();
 };
@@ -819,8 +781,6 @@ function openTaskEditor(id) {
     ? `${fmt(x.doneOn)} 끝냄 · ${n ? `복습 ${n}개 시작함 (복습 항목은 따로 고쳐요. 이 할 일을 지우면 아직 안 한 복습도 빠져요)` : '복습 안 함'}`
     : x.on < t ? `${fmt(x.on)}에 하려던 일이에요` : '';
   $('#tk-tomorrow').classList.toggle('hidden', !!x.doneOn);
-  $('#tk-review-label').classList.toggle('hidden', !!x.doneOn);
-  $('#tk-review').checked = wantsReview(x);
   tdlg.showModal();
   document.activeElement?.blur();
 }
@@ -836,8 +796,7 @@ $('#task-form').onsubmit = (e) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast('할 날을 고르세요');
     next.on = d;
   }
-  if (!x.doneOn) next.review = $('#tk-review').checked;
-  if (Object.keys(next).some((k) => (k === 'review' ? wantsReview(x) : x[k]) !== next[k])) { Object.assign(x, next); touch('task', x); save(); toast('고쳤어요'); }
+  if (Object.keys(next).some((k) => x[k] !== next[k])) { Object.assign(x, next); touch('task', x); save(); toast('고쳤어요'); }
   tdlg.close();
   render();
 };
@@ -855,6 +814,28 @@ $('#tk-tomorrow').onclick = () => {
 };
 $('#tk-delete').onclick = () => { removeTask(taskEditId); tdlg.close(); render(); };
 tdlg.addEventListener('click', (e) => { if (e.target === tdlg) tdlg.close(); });
+
+// ---------- 이름 입력 창 (과목 추가·이름 바꾸기) ----------
+const ndlg = $('#name-dlg');
+let nameResolve = null;
+function askName(title, value = '', placeholder = '') {
+  $('#nm-title').textContent = title;
+  const inp = $('#nm-input');
+  inp.value = value; inp.placeholder = placeholder;
+  ndlg.showModal();
+  inp.focus(); inp.select();
+  return new Promise((res) => { nameResolve = res; });
+}
+// 확인·취소는 바로 답함 (close 이벤트는 늦게 올 수 있어서), Esc로 닫으면 close 때 취소로
+function finishName(v) {
+  const r = nameResolve; nameResolve = null;
+  if (ndlg.open) ndlg.close();
+  r?.(v || null);
+}
+ndlg.addEventListener('close', () => { if (!ndlg.open) finishName(null); }); // 늦게 온 이전 close는 다시 연 창을 닫지 않게
+$('#name-form').onsubmit = (e) => { e.preventDefault(); finishName($('#nm-input').value.trim()); };
+$('#nm-cancel').onclick = () => finishName(null);
+ndlg.addEventListener('click', (e) => { if (e.target === ndlg) finishName(null); });
 
 // ---------- 항목 고치기 ----------
 let editId = null;
@@ -929,14 +910,13 @@ $('#show-done').onchange = (e) => { ui.showDone = e.target.checked; saveUi(); re
 $('#only-weak').onchange = (e) => { ui.onlyWeak = e.target.checked; saveUi(); render(); };
 // PC: 1·2·3 키로 맨 위 카드 평가 (입력 중이 아닐 때)
 document.addEventListener('keydown', (e) => {
-  if (view !== 'today' || dlg.open || tdlg.open || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (view !== 'today' || dlg.open || tdlg.open || ndlg.open || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
   const r = { 1: 1, 2: 2, 3: 3 }[e.key];
-  const card = $('#today-list .card');
+  const card = $('#today-list .card:not(.leaving)');
   if (!r || !card) return;
   e.preventDefault();
-  review(card.dataset.id, r);
-  render();
+  rateCard(card, r);
 });
 $('#ed-postpone').onclick = () => { postponeItem(editId); dlg.close(); render(); };
 $('#ed-delete').onclick = () => { removeItem(editId); dlg.close(); render(); };
@@ -955,7 +935,7 @@ $('#subject-list').onclick = (e) => {
     ui.collapsed = [...set];
     saveUi();
   }
-  if (a.dataset.act === 'rename') renameSubject(name);
+  if (a.dataset.act === 'rename') { renameSubject(name); return; }
   if (a.dataset.act === 'color') cycleColor(name);
   if (a.dataset.act === 'remove' && confirm(`'${name}' 과목을 지울까요?`)) removeSubject(name);
   render();
@@ -968,7 +948,17 @@ $('#subject-list').onsubmit = (e) => {
 $('#subject-chips').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.add) { document.querySelector('nav button[data-view="subjects"]').click(); $('#subj-name')?.focus(); return; }
+  if (b.dataset.add) {
+    // 화면을 떠나지 않고 바로 과목 추가 → 그 과목을 골라 둠
+    askName('새 과목', '', '예: 행정법').then((v) => {
+      const name = v && addSubject(v);
+      if (!name) return;
+      ui.subject = name; saveUi();
+      toast(`'${name}' 과목 추가됨`);
+      render(); qi.focus();
+    });
+    return;
+  }
   ui.subject = ui.subject === b.dataset.name ? null : b.dataset.name;
   saveUi();
   renderChips();
@@ -985,6 +975,16 @@ const shiftMonth = (k) => {
   render();
 };
 $('#cal-prev').onclick = () => shiftMonth(-1);
+$('#cal-today').onclick = () => { calSel = today(); calMonth = calSel.slice(0, 7); render(); };
+// 폰: 달력을 옆으로 밀어 달 넘기기
+let swipe = null;
+$('#cal-grid').addEventListener('touchstart', (e) => { const p = e.touches[0]; swipe = { x: p.clientX, y: p.clientY }; }, { passive: true });
+$('#cal-grid').addEventListener('touchend', (e) => {
+  if (!swipe) return;
+  const p = e.changedTouches[0], dx = p.clientX - swipe.x, dy = p.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) shiftMonth(dx < 0 ? 1 : -1);
+}, { passive: true });
 $('#cal-next').onclick = () => shiftMonth(1);
 
 // 설정은 칸을 바꾸면 바로 저장 (비운 칸은 원래 값 유지)

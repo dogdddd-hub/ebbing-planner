@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SETTINGS as S, computeState, addDays, diffDays, localDate,
-  todayQueue, spreadOverflow, computeAll, parseQuickInput, projectDates, isWeak, subjectSummary, guessReview,
+  todayQueue, spreadOverflow, computeAll, parseQuickInput, projectDates, isWeak, subjectSummary,
 } from '../scheduler.js';
 
 const item = { id: 'a', studiedOn: '2026-11-01', status: 'active', createdAt: 1 };
@@ -152,9 +152,15 @@ test('할 일 입력은 범위를 나누지 않음', () => {
   assert.deepEqual(r, [{ title: '행정법 3~5장', subject: '행정법' }, { title: '영어 단어', subject: '기타' }]);
 });
 
-test('할 일 복습 짐작: 문제 풀기·모의고사는 복습 안 함, 오답은 복습', () => {
-  for (const t of ['요플 올인원 1강~6강', '행정법 3~5장', '영어 단어 Day 1~3', '국어 회독']) assert.equal(guessReview(t), true, t);
-  for (const t of ['행정법 모의고사 3회', '국어 기출 2019', '영어 문제풀이 30문항', '하프 모의 5회', '동형 2회 채점']) assert.equal(guessReview(t), false, t);
-  assert.equal(guessReview('행정법 모의고사 3회 오답'), true);
-  assert.equal(guessReview('기출 틀린 문제 정리'), true);
+test('과목 태그: #과목 앞뒤 띄어쓰기도 인식', () => {
+  assert.deepEqual(parseQuickInput('1단원 # 행정학'), [{ title: '1단원', subject: '행정학' }]);
+  assert.deepEqual(parseQuickInput('1단원 #행정학'), [{ title: '1단원', subject: '행정학' }]);
+});
+
+test('예상 복습일: 밀린 항목은 오늘부터 다시 셈 (오늘에 두 번 세지 않음)', () => {
+  const S = { intervals: [1, 3, 7] };
+  const st = { due: '2026-11-02', step: 1, mastered: false };
+  assert.deepEqual(projectDates({}, st, S), ['2026-11-02', '2026-11-09']);
+  assert.deepEqual(projectDates({}, st, S, '2026-11-10'), ['2026-11-10', '2026-11-17']);
+  assert.deepEqual(projectDates({}, st, S, '2026-11-01'), ['2026-11-02', '2026-11-09']);
 });

@@ -253,11 +253,57 @@ button.wide { width: 100%; margin-top: 10px; }
 /* 오늘 한 것 */
 .done-box .sub-h { margin: 10px 0 4px; }
 .done-row.click { cursor: pointer; }
-/* 할 일: 끝내면 복습 잡을지 (눌러서 바꿈) */
-.task .rv { font-size: 11px; line-height: 1.6; padding: 0 7px; border-radius: 99px; white-space: nowrap;
-  background: transparent; border: 1px dashed var(--line); color: var(--sub); }
-.task .rv.on { border: 1px solid #34508f; color: #9db6ff; }
-.tk-review { margin: 2px 0 10px; }
-.tk-review .hint { font-size: 12px; }
 /* 과목 화면: 이미 과목별로 묶여 있으니 카드의 과목 표시는 숨김 */
 #subject-list .card .tag { display: none; }
+
+/* ---------- 쓰기 편하게 (2026-12-11) ---------- */
+/* 하단 탭: 아이콘 + 글자, 오늘 탭에 남은 개수 */
+nav button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 7px;
+  font-size: 11px; position: relative; }
+nav svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+nav button.active svg { stroke-width: 2.2; }
+.nbadge { position: absolute; top: 3px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px;
+  border-radius: 99px; background: var(--forgot); color: #fff; font: 700 10px/17px sans-serif; text-align: center; }
+
+/* 누르기 쉬운 크기 */
+.more { min-width: 34px; min-height: 30px; padding: 2px 6px; margin: -4px -6px -4px 0; font-size: 18px; border-radius: 8px; }
+.more:hover { background: #ffffff10; }
+.tbox { width: 24px; height: 24px; }
+.chip { padding: 5px 12px; }
+.date-row .chip { padding: 4px 11px; font-size: 12.5px; }
+.chips.filter .chip { padding: 4px 11px; }
+.mini { padding: 5px 10px; border-radius: 8px; }
+.caret { font-size: 14px; }
+.fold { padding: 2px 4px 2px 0; }
+
+/* 지금 입력 중인 칸이 보이게 */
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { button:hover { filter: brightness(1.15); } }
+
+/* 되돌리기 버튼을 잘 보이게 */
+.toast { padding: 9px 10px 9px 16px; box-shadow: 0 6px 20px #0008; }
+.toast button { border-color: var(--accent); color: #9db6ff; font-weight: 600; padding: 3px 10px; }
+
+/* 평가하면 카드가 빠지는 움직임 */
+.card { transition: opacity .18s, transform .18s; }
+.card.leaving { opacity: 0; pointer-events: none; }
+.card.leaving.r3 { transform: translateX(28px); }
+.card.leaving.r1 { transform: translateX(-28px); }
+.card.leaving.r2 { transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+
+/* 오늘 할 일 개수 */
+#plan-count b { color: var(--text); font-size: 14px; }
+
+/* 달력: 가운데 제목 + 오늘로 */
+.cal-mid { display: flex; align-items: center; gap: 8px; }
+.cal-head > button { min-width: 40px; }
+.cal-grid { touch-action: pan-y; }
+
+/* 설정 */
+#view-settings select { margin-top: 4px; background: var(--card); }
+.iv-preview { display: block; margin-top: 4px; }
+
+/* 이름 입력 창 */
+#name-dlg input { background: var(--bg); }

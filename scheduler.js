@@ -156,11 +156,13 @@ export function spreadOverflow(overflow, items, states, today, settings) {
 }
 
 // 달력용: 앞으로 모두 '기억남'으로 진행한다고 가정한 예상 복습일
-export function projectDates(item, state, settings) {
+// today를 주면: 밀린 복습은 오늘 하는 것으로 보고, 그다음 회차도 오늘부터 셈 (밀린 항목이 오늘에 두 번 세지지 않게)
+export function projectDates(item, state, settings, today = null) {
   if (!state.due || state.mastered) return [];
   const I = settings.intervals;
-  const dates = [state.due];
-  let d = state.due;
+  const first = today && state.due < today ? today : state.due;
+  const dates = [first];
+  let d = first;
   for (let s = state.step + 1; s < I.length; s++) {
     d = addDays(d, I[s]);
     dates.push(d);
@@ -192,15 +194,6 @@ export function expandRange(title) {
   return out || [title];
 }
 
-// 할 일을 끝냈을 때 복습을 잡을지 제목으로 짐작 (사용자가 바꿀 수 있음)
-// 문제 풀기·모의고사는 푸는 것 자체가 복습 대상이 아님. 단, 오답은 복습함
-const NO_REVIEW = /모의고사|모고|기출|문제|풀이|채점|실전|동형|하프|테스트/i;
-export function guessReview(title) {
-  const s = String(title || '');
-  if (/오답|틀린/.test(s)) return true;
-  return !NO_REVIEW.test(s);
-}
-
 // expand=false: 범위를 나누지 않음 (할 일은 '3~5장' 한 줄로 두고, 끝냈을 때 나눔)
 export function parseQuickInput(text, fallbackSubject = '기타', { expand = true } = {}) {
   return text
@@ -208,9 +201,11 @@ export function parseQuickInput(text, fallbackSubject = '기타', { expand = tru
     .map((l) => l.trim())
     .filter(Boolean)
     .flatMap((line) => {
-      const m = line.match(/#(\S+)/);
+      // '#행정법'과 '# 행정법'(띄어 씀) 모두 과목으로
+      const TAG = /#\s*([^\s#]+)/g;
+      const m = [...line.matchAll(TAG)][0];
       const subject = m ? m[1] : fallbackSubject;
-      const title = line.replace(/#\S+/g, '').replace(/\s+/g, ' ').trim();
+      const title = line.replace(TAG, '').replace(/\s+/g, ' ').trim();
       return (expand ? expandRange(title || line) : [title || line]).map((t) => ({ title: t, subject }));
     });
 }
